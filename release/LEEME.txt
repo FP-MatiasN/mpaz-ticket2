@@ -1,0 +1,1 @@
+Aqui va el APK firmado (app-release.apk) y las capturas del APK y del .jks.
