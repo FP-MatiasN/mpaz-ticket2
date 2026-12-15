@@ -52,6 +52,19 @@ public class Ticket {
     @Column(name = "attachment_type")
     private String attachmentType;
 
+    // ---- datos de la reserva (nullable para no romper los tickets creados antes de esta version) ----
+    @Column(name = "space")
+    private String space; // espacio de la escuela: "Sala de clases", "Biblioteca", etc.
+
+    @Column(name = "room")
+    private Integer room; // numero de sala (1 a 50); solo aplica a espacios con salas numeradas
+
+    @Column(name = "reservation_date", length = 10)
+    private String reservationDate; // fecha en formato AAAA-MM-DD
+
+    @Column(name = "module_number")
+    private Integer moduleNumber; // modulo horario (1 a 8)
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
     public String getOwner() { return owner; }
@@ -76,4 +89,12 @@ public class Ticket {
     public void setAttachmentUri(String attachmentUri) { this.attachmentUri = attachmentUri; }
     public String getAttachmentType() { return attachmentType; }
     public void setAttachmentType(String attachmentType) { this.attachmentType = attachmentType; }
+    public String getSpace() { return space; }
+    public void setSpace(String space) { this.space = space; }
+    public Integer getRoom() { return room; }
+    public void setRoom(Integer room) { this.room = room; }
+    public String getReservationDate() { return reservationDate; }
+    public void setReservationDate(String reservationDate) { this.reservationDate = reservationDate; }
+    public Integer getModuleNumber() { return moduleNumber; }
+    public void setModuleNumber(Integer moduleNumber) { this.moduleNumber = moduleNumber; }
 }

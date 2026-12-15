@@ -64,3 +64,117 @@ La defensa es **individual y sin ayuda de IA**. Te evalúan por lo que explicas 
 - [ ] Un usuario Funcionario y uno Encargado TI ya creados.
 - [ ] Android Studio abierto con el proyecto y los archivos clave en pestañas.
 - [ ] Ensayo completo con cronómetro (máximo 15 min).
+
+---
+
+# Preguntas y respuestas para la defensa (versión con reservas y modo sin conexión)
+
+> Cómo usarlas: responde en voz alta y, cuando la pregunta diga **MUESTRA**, abre el archivo o la pantalla indicada. El profesor valora que no solo expliques, sino que muestres dónde está.
+
+## A. Datos y almacenamiento
+
+**¿Dónde se guardan los datos del usuario? (MUESTRA)**
+Hay dos lugares, y conviene decir ambos:
+1. **Base de datos remota (Neon, PostgreSQL):** el correo, nombre, rol y la contraseña (encriptada con BCrypt) viven en la tabla `usuarios`. La app no habla directo con la base: pasa por el microservicio `ms-usuarios` (Spring Boot en Render). *Muestra:* Neon → **Tables** → `usuarios`, y en el código `UsuarioService.java`.
+2. **Almacenamiento local del teléfono (SharedPreferences):** la sesión del usuario, los documentos adjuntos y la copia sin conexión. *Muestra:* `data/LocalStore.kt` (archivo interno `mpaz_ticket_db`). Para verlo en vivo: Android Studio → **View → Tool Windows → Device Explorer** → `data/data/com.example.mpazticket/shared_prefs/mpaz_ticket_db.xml`.
+
+**¿Se guarda la contraseña en el teléfono?**
+No en texto. Para poder entrar sin internet se guarda un *hash* PBKDF2 con sal aleatoria (`ClaveLocal.kt`), y solo después de un login correcto en línea. En Neon se guarda con BCrypt.
+
+**¿Qué diferencia hay entre la base remota y el almacenamiento local?**
+La remota (Neon) es la fuente de verdad: la comparten todos los usuarios y sobrevive aunque se desinstale la app. La local es una copia y preferencias en el teléfono: permite trabajar sin internet y recordar la sesión.
+
+**¿Por qué SharedPreferences y no Room?**
+Los datos locales son pocos y simples (sesión, lista de documentos, copia de tickets); la información importante está en la base remota. Room sería lo siguiente si la copia local creciera.
+
+## B. Permisos y AndroidManifest
+
+**¿Dónde se dan los permisos a la app? (MUESTRA)**
+En `app/src/main/AndroidManifest.xml` (carpeta **manifests**), con etiquetas `<uses-permission>`. La app declara dos:
+- `INTERNET`: conectarse a los microservicios en Render y a la API de clima.
+- `ACCESS_NETWORK_STATE`: saber si hay internet (modo avión, wifi, datos) para activar el modo sin conexión.
+Ambos son permisos "normales": se conceden al instalar, no hay que pedirlos en pantalla.
+
+**¿Cómo accede la app a los archivos del teléfono sin pedir permiso de almacenamiento?**
+Usa el **selector de archivos del sistema** (`OpenDocument`, Storage Access Framework). El usuario elige el archivo y Android le da acceso solo a ese archivo; por eso no hace falta `READ_EXTERNAL_STORAGE`. *Muestra:* `rememberFilePicker` en `ui/components` y los adjuntos en `DocumentosScreen`.
+
+**¿Cómo agrega la reserva al calendario del teléfono sin permisos de calendario?**
+Con un `Intent` (`ACTION_INSERT` + `CalendarContract`): abre la app Calendario con el evento ya escrito y el usuario lo confirma. Es un recurso nativo y no requiere `WRITE_CALENDAR`. *Muestra:* `agregarAlCalendario` en `ui/components/Calendario.kt` y el botón "Agregar al calendario del teléfono" en un ticket.
+
+**¿Qué más hay en el Manifest?**
+La actividad principal `MainActivity` (con el filtro `MAIN/LAUNCHER` que la hace la pantalla de inicio), el nombre, ícono y tema de la app.
+
+## C. Reserva: calendario, espacio, sala y módulo
+
+**¿Qué datos lleva ahora un ticket?**
+Además de categoría, prioridad y descripción: **espacio** de la escuela, **N° de sala (1 a 50)**, **fecha de reserva** y **módulo horario** (8 módulos con su hora de inicio y fin). *Muestra:* `NuevoTicketScreen` en `TicketScreens.kt` y la clase `Ticket` en `Models.kt`.
+
+**¿Cómo funciona el calendario?**
+Es el `DatePicker` de Material 3 (`DateField` en `Calendario.kt`). Solo deja elegir desde hoy y de lunes a viernes (`esFechaReservable`). La fecha viaja como texto `AAAA-MM-DD`.
+
+**¿Por qué la sala solo aparece en algunos espacios?**
+Solo "Sala de clases" y "Laboratorio de computación" tienen salas numeradas; en Biblioteca o Gimnasio no tiene sentido. La función `usaSala` decide, y el microservicio aplica la misma regla.
+
+**¿Qué validaciones tiene el formulario? (MUESTRA)**
+`validarReserva` en `Models.kt` devuelve un mensaje por campo: fecha vacía, anterior a hoy o fin de semana; sala fuera de 1–50; módulo no elegido. Cada error aparece bajo su campo (`FieldError`). Está probada en `ModelsTest.kt`.
+
+**¿Qué pasa si dos personas reservan la misma sala, día y módulo?**
+El microservicio responde **409 Conflict** ("Ese espacio ya está reservado…") y la app muestra ese mensaje. Una reserva cerrada o solucionada libera el espacio. *Muestra:* `TicketService.create`.
+
+**¿Dónde se valida: en la app o en el servidor?**
+En ambos. La app da respuesta inmediata al usuario; el servidor es la defensa real, porque alguien podría llamar a la API sin pasar por la app.
+
+## D. Modo sin conexión
+
+**¿Qué pasa si pongo el teléfono en modo avión? (DEMUESTRA)**
+La app sigue funcionando: muestra la copia local de los tickets, permite crear reservas, cambiar estados y eliminar. Aparece un aviso amarillo "Sin conexión · modo local". Los cambios quedan en una **cola** (`PendingOp`) marcados como "Guardado en el teléfono". Al volver internet, la app los envía sola y el ticket recibe su número real (MP-xxxx).
+
+**¿Cómo detecta que no hay internet? (MUESTRA)**
+Con `ConnectivityManager` (`Conectividad.kt`), por eso el permiso `ACCESS_NETWORK_STATE`. Un `NetworkCallback` avisa cada vez que se gana o pierde la conexión y `AppViewModel.onNetworkChange` cambia de modo.
+
+**¿Dónde está la lógica? (MUESTRA)**
+En `TicketRepository.kt` (`list`, `create`, `update`, `delete`, `sincronizar`). La copia y la cola se guardan con `LocalStore` a través de la interfaz `TicketCache`.
+
+**¿Qué pasa si la reserva que hice sin conexión ya la tomó otra persona?**
+Al sincronizar, el servidor responde 409; la reserva local se quita y la app avisa con un mensaje. Sin conexión, además, la app revisa su copia local para evitar repetidos.
+
+**¿Se puede registrar una cuenta sin internet?**
+No: la cuenta debe existir en el servidor. La app lo explica con un mensaje. Para **iniciar sesión** sin internet, la cuenta debe haber entrado antes en ese teléfono. Una sesión ya iniciada se mantiene aunque cierres y abras la app sin conexión.
+
+**¿Qué pasa si el servidor de Render está dormido?**
+Los errores 5xx y los cortes se tratan como "sin conexión": la app sigue con datos locales y reintenta al abrir las pantallas o con el botón *Sincronizar*.
+
+## E. Arquitectura y buenas prácticas
+
+**¿Cómo está organizada la app?**
+`ui` (pantallas, solo dibujan) → `AppViewModel` (estado y lógica de pantalla) → `repository` (decide si habla con el servidor o con el teléfono) → `remote` (Retrofit) y `LocalStore` (local). Así la interfaz no sabe nada de la red.
+
+**¿Dónde está la gestión de estado?**
+En `AppViewModel`, con `mutableStateOf`: cuando cambia `tickets`, `sinConexion` o `pendientes`, Compose redibuja solo lo necesario.
+
+**¿Dónde ves programación orientada a objetos?**
+Clases de datos (`Ticket`, `User`), repositorios con responsabilidad única, una interfaz (`TicketCache`) con dos implementaciones (`LocalStore` y `FakeTicketCache` en las pruebas), encapsulamiento (`modoLocal` solo se modifica dentro del repositorio) y composición (el ViewModel recibe sus repositorios).
+
+**¿Qué animaciones tiene la app?**
+Contadores que suben de 0 al valor real en Inicio, transiciones entre pantallas, el ícono que late en la bienvenida y el aviso de conexión que se despliega y se contrae.
+
+**¿Qué API externa consume?**
+Open-Meteo (clima de Santiago) con Retrofit. Sin conexión muestra el último dato guardado, marcado como tal.
+
+## F. Pruebas, APK y documentación
+
+**¿Qué pruebas unitarias hay y cómo se ejecutan?**
+JUnit y MockK en `app/src/test`. Cubren validaciones de reserva, modelo, ViewModel y el repositorio en modo sin conexión (con un servicio falso, `FakeTicketsApi`). Se ejecutan con `./gradlew test` o clic derecho en la carpeta `test` → Run.
+
+**¿Qué es el APK firmado?**
+El APK *release* firmado con tu llave (`.jks`). Android exige firma para instalar y actualizar. Se genera en Build → Generate Signed App Bundle / APK, y debe estar en la carpeta `release/`.
+
+**¿Qué haces si te piden "mostrar dónde se guarda X"?**
+Respuesta corta: *dato remoto → microservicio → Neon (muéstralo en Tables); dato local → LocalStore → SharedPreferences (muéstralo en Device Explorer).*
+
+## G. Demostración sugerida (5 minutos)
+1. Abre `/health` de los dos servicios y muestra que están "OK".
+2. Inicia sesión, crea una reserva (fecha en el calendario, sala 12, módulo 3) y muestra la fila en Neon.
+3. Activa **modo avión**: muestra el aviso amarillo, crea otra reserva y cambia el estado de un ticket.
+4. Desactiva el modo avión: muestra que el aviso desaparece y las reservas reciben su número MP-xxxx.
+5. Abre `AndroidManifest.xml` y señala los dos permisos; abre `LocalStore.kt` y `TicketRepository.kt`.

@@ -4,6 +4,7 @@ import com.example.mpazticket.data.LocalStore
 import com.example.mpazticket.data.remote.NewTicketRequest
 import com.example.mpazticket.data.repository.AuthRepository
 import com.example.mpazticket.data.repository.ClimaRepository
+import com.example.mpazticket.data.repository.MENSAJE_SIN_CONEXION
 import com.example.mpazticket.data.repository.Resultado
 import com.example.mpazticket.data.repository.TicketRepository
 import com.example.mpazticket.model.Clima
@@ -50,6 +51,11 @@ class AppViewModelTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         every { store.session() } returns null
         every { store.documents() } returns emptyList()
+        every { store.cachedClima() } returns null
+        // el repositorio es un mock estricto: hay que decirle que responde en modo normal (con internet)
+        every { ticketRepo.modoLocal } returns false
+        every { ticketRepo.pendientes() } returns 0
+        every { ticketRepo.tomarRechazos() } returns emptyList()
     }
 
     @After
@@ -205,7 +211,10 @@ class AppViewModelTest {
         var creado: Ticket? = null
         var error: String? = "sin respuesta"
 
-        vm.createTicket("Tecnología", "  Biblioteca ", " Proyector no enciende ", "Alta", "", "", "") { t, e ->
+        vm.createTicket(
+            "Tecnología", "  Biblioteca ", " Proyector no enciende ", "Alta",
+            "Biblioteca", 7, "2026-12-15", 3, "", "", ""
+        ) { t, e ->
             creado = t
             error = e
         }
@@ -218,6 +227,44 @@ class AppViewModelTest {
         assertEquals("Ana", enviado.captured.ownerName)
         assertEquals("Biblioteca", enviado.captured.location)
         assertEquals("Proyector no enciende", enviado.captured.description)
+        // la reserva viaja completa; la biblioteca no usa sala numerada, asi que la sala se envia vacia
+        assertEquals("Biblioteca", enviado.captured.space)
+        assertNull(enviado.captured.room)
+        assertEquals("2026-12-15", enviado.captured.reservationDate)
+        assertEquals(3, enviado.captured.moduleNumber)
+    }
+
+    @Test
+    fun `createTicket en una sala de clases envia el numero de sala`() {
+        val enviado = slot<NewTicketRequest>()
+        coEvery { ticketRepo.create(capture(enviado)) } returns Resultado.Ok(t1)
+        val vm = viewModel(ana)
+
+        vm.createTicket(
+            "Mobiliario", "Sala de clases N° 12", "Silla rota en la sala", "Media",
+            "Sala de clases", 12, "2026-12-15", 2, "", "", ""
+        ) { _, _ -> }
+
+        assertEquals(12, enviado.captured.room)
+    }
+
+    @Test
+    fun `createTicket sin internet muestra el ticket pendiente y activa el aviso de conexion`() {
+        val local = t1.copy(id = -1, pending = true)
+        coEvery { ticketRepo.create(any()) } returns Resultado.Ok(local)
+        every { ticketRepo.modoLocal } returns true
+        every { ticketRepo.pendientes() } returns 1
+        val vm = viewModel(ana)
+        var creado: Ticket? = null
+
+        vm.createTicket("Mobiliario", "Sala", "Silla rota en la sala", "Media", "Biblioteca", null, "2026-12-15", 1, "", "", "") { t, _ ->
+            creado = t
+        }
+
+        assertTrue(creado?.pending == true)
+        assertEquals(listOf(local), vm.tickets)
+        assertTrue(vm.sinConexion)
+        assertEquals(1, vm.pendientes)
     }
 
     @Test
@@ -225,7 +272,7 @@ class AppViewModelTest {
         val vm = viewModel()
         var error: String? = null
 
-        vm.createTicket("Mobiliario", "Sala", "Silla rota en la sala", "Media", "", "", "") { _, e -> error = e }
+        vm.createTicket("Mobiliario", "Sala", "Silla rota en la sala", "Media", "Biblioteca", null, "2026-12-15", 1, "", "", "") { _, e -> error = e }
 
         assertEquals("No hay sesión activa.", error)
     }
@@ -236,7 +283,7 @@ class AppViewModelTest {
         val vm = viewModel(ana)
         var error: String? = null
 
-        vm.createTicket("Otra", "Sala", "Silla rota en la sala", "Media", "", "", "") { _, e -> error = e }
+        vm.createTicket("Otra", "Sala", "Silla rota en la sala", "Media", "Biblioteca", null, "2026-12-15", 1, "", "", "") { _, e -> error = e }
 
         assertEquals("La categoría no es válida.", error)
         assertTrue(vm.tickets.isEmpty())
@@ -307,6 +354,127 @@ class AppViewModelTest {
         vm.loadClima()
 
         assertNull(vm.clima)
+    }
+
+    @Test
+    fun `loadClima guarda el dato en el telefono cuando la API responde`() {
+        val clima = Clima(18.0, 0.0, "Despejado", "Buen día para revisar el exterior de la escuela.")
+        coEvery { climaRepo.actual() } returns Resultado.Ok(clima)
+        val vm = viewModel(ana)
+
+        vm.loadClima()
+
+        verify { store.saveClima(clima) }
+        assertFalse(vm.climaGuardado)
+    }
+
+    @Test
+    fun `sin internet loadClima muestra el ultimo clima guardado`() {
+        val guardado = Clima(15.0, 0.0, "Despejado", "Buen día para revisar el exterior de la escuela.")
+        coEvery { climaRepo.actual() } returns Resultado.Error(MENSAJE_SIN_CONEXION)
+        every { store.cachedClima() } returns guardado
+        val vm = viewModel(ana)
+
+        vm.loadClima()
+
+        assertEquals(guardado, vm.clima)
+        assertTrue(vm.climaGuardado)
+    }
+
+    // ---------- modo sin conexion ----------
+
+    @Test
+    fun `sin internet el login funciona si el usuario ya habia entrado en este telefono`() {
+        coEvery { auth.login(any(), any()) } returns Resultado.Error(MENSAJE_SIN_CONEXION)
+        every { store.verifyOfflineCredential("ana@escuela.cl", "123456") } returns ana
+        val vm = viewModel()
+        var resultado: String? = "sin respuesta"
+
+        vm.login("ana@escuela.cl", "123456") { resultado = it }
+
+        assertNull(resultado)
+        assertEquals(ana, vm.currentUser)
+        verify { store.saveSession(ana) }
+    }
+
+    @Test
+    fun `sin internet el login falla con un mensaje claro si nunca habia entrado`() {
+        coEvery { auth.login(any(), any()) } returns Resultado.Error(MENSAJE_SIN_CONEXION)
+        every { store.verifyOfflineCredential(any(), any()) } returns null
+        val vm = viewModel()
+        var resultado: String? = null
+
+        vm.login("ana@escuela.cl", "123456") { resultado = it }
+
+        assertTrue(resultado!!.startsWith("Sin conexión"))
+        assertNull(vm.currentUser)
+    }
+
+    @Test
+    fun `un login correcto en linea guarda el acceso para usar sin internet`() {
+        coEvery { auth.login("ana@escuela.cl", "123456") } returns Resultado.Ok(ana)
+        val vm = viewModel()
+
+        vm.login("ana@escuela.cl", "123456") { }
+
+        verify { store.saveOfflineCredential(ana, "123456") }
+    }
+
+    @Test
+    fun `sin internet el registro explica que se necesita conexion la primera vez`() {
+        coEvery { auth.register(any(), any(), any(), any()) } returns Resultado.Error(MENSAJE_SIN_CONEXION)
+        val vm = viewModel()
+        var resultado: String? = null
+
+        vm.register("Ana", "ana@escuela.cl", "Funcionario", "123456") { resultado = it }
+
+        assertTrue(resultado!!.contains("necesitas internet"))
+        assertNull(vm.currentUser)
+    }
+
+    @Test
+    fun `sin internet loadTickets muestra los datos locales y avisa que no hay conexion`() {
+        coEvery { ticketRepo.list("ana@escuela.cl") } returns Resultado.Ok(listOf(t1))
+        every { ticketRepo.modoLocal } returns true
+        every { ticketRepo.pendientes() } returns 2
+        val vm = viewModel(ana)
+        var error: String? = "sin respuesta"
+
+        vm.loadTickets { error = it }
+
+        assertNull(error) // sin internet NO es un error: la app sigue funcionando
+        assertEquals(listOf(t1), vm.tickets)
+        assertTrue(vm.sinConexion)
+        assertEquals(2, vm.pendientes)
+    }
+
+    @Test
+    fun `al volver internet se actualizan los tickets y se quita el aviso`() {
+        coEvery { ticketRepo.list("ana@escuela.cl") } returns Resultado.Ok(listOf(t1))
+        coEvery { climaRepo.actual() } returns Resultado.Error(MENSAJE_SIN_CONEXION)
+        val vm = viewModel(ana)
+
+        vm.onNetworkChange(false)
+        assertTrue(vm.sinConexion)
+
+        vm.onNetworkChange(true)
+
+        assertFalse(vm.sinConexion)
+        assertEquals(listOf(t1), vm.tickets)
+        coVerify { ticketRepo.list("ana@escuela.cl") }
+    }
+
+    @Test
+    fun `un cambio rechazado por el servidor al sincronizar se muestra como aviso`() {
+        coEvery { ticketRepo.list(any()) } returns Resultado.Ok(listOf(t1))
+        every { ticketRepo.tomarRechazos() } returns listOf("La reserva hecha sin conexión no se pudo enviar: ya reservado")
+        val vm = viewModel(ana)
+
+        vm.loadTickets()
+
+        assertTrue(vm.aviso!!.contains("ya reservado"))
+        vm.avisoMostrado()
+        assertNull(vm.aviso)
     }
 
     // ---------- documentos (almacenamiento local) ----------

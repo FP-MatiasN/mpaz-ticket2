@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 
 // prueba la logica pura del modelo: filtros, permisos y clima
 class ModelsTest {
@@ -92,5 +93,127 @@ class ModelsTest {
         assertEquals(lluvia, consejoMantencion(0, 1.2))
         assertEquals(lluvia, consejoMantencion(63, 0.0))
         assertEquals("Buen día para revisar el exterior de la escuela.", consejoMantencion(0, 0.0))
+    }
+
+    // ---------- reserva: espacio, sala, fecha y modulo ----------
+
+    private val hoy = LocalDate.of(2026, 12, 14) // lunes
+
+    @Test
+    fun `una reserva completa y valida no tiene errores`() {
+        val e = validarReserva("Sala de clases", 12, "2026-12-15", 3, hoy)
+        assertFalse(e.hayErrores)
+    }
+
+    @Test
+    fun `sin fecha pide elegirla en el calendario`() {
+        assertEquals("Elige la fecha de la reserva en el calendario", validarReserva("Biblioteca", null, "", 1, hoy).fecha)
+    }
+
+    @Test
+    fun `no se puede reservar en una fecha pasada`() {
+        assertEquals("La fecha no puede ser anterior a hoy", validarReserva("Biblioteca", null, "2026-12-11", 1, hoy).fecha)
+    }
+
+    @Test
+    fun `hoy si se puede reservar`() {
+        assertEquals(null, validarReserva("Biblioteca", null, "2026-12-14", 1, hoy).fecha)
+    }
+
+    @Test
+    fun `no se puede reservar sabado ni domingo`() {
+        assertEquals("Solo se puede reservar de lunes a viernes", validarReserva("Biblioteca", null, "2026-12-19", 1, hoy).fecha)
+        assertEquals("Solo se puede reservar de lunes a viernes", validarReserva("Biblioteca", null, "2026-12-20", 1, hoy).fecha)
+    }
+
+    @Test
+    fun `una fecha con formato incorrecto se rechaza`() {
+        assertEquals("La fecha no es válida", validarReserva("Biblioteca", null, "15/12/2026", 1, hoy).fecha)
+    }
+
+    @Test
+    fun `las salas de clases y laboratorios exigen numero de sala entre 1 y 50`() {
+        assertEquals("Elige el número de sala (del 1 al 50)", validarReserva("Sala de clases", null, "2026-12-15", 1, hoy).sala)
+        assertEquals("Elige el número de sala (del 1 al 50)", validarReserva("Laboratorio de computación", 51, "2026-12-15", 1, hoy).sala)
+        assertEquals("Elige el número de sala (del 1 al 50)", validarReserva("Sala de clases", 0, "2026-12-15", 1, hoy).sala)
+        assertEquals(null, validarReserva("Sala de clases", 1, "2026-12-15", 1, hoy).sala)
+        assertEquals(null, validarReserva("Laboratorio de computación", 50, "2026-12-15", 1, hoy).sala)
+    }
+
+    @Test
+    fun `los demas espacios no piden numero de sala`() {
+        assertEquals(null, validarReserva("Gimnasio", null, "2026-12-15", 1, hoy).sala)
+    }
+
+    @Test
+    fun `el modulo horario debe existir`() {
+        assertEquals("Elige un módulo horario", validarReserva("Gimnasio", null, "2026-12-15", null, hoy).modulo)
+        assertEquals("Elige un módulo horario", validarReserva("Gimnasio", null, "2026-12-15", 9, hoy).modulo)
+        assertEquals(null, validarReserva("Gimnasio", null, "2026-12-15", 8, hoy).modulo)
+    }
+
+    @Test
+    fun `hay 8 modulos y el tercero parte a las 9 45`() {
+        assertEquals(8, modulos.size)
+        assertEquals("Módulo 3 · 09:45–10:30", moduloPorNumero(3)?.etiqueta)
+    }
+
+    @Test
+    fun `descripcionLugar arma el texto con sala y detalle`() {
+        assertEquals("Sala de clases N° 12", descripcionLugar("Sala de clases", 12))
+        assertEquals("Sala de clases N° 12 (segundo piso)", descripcionLugar("Sala de clases", 12, " segundo piso "))
+        assertEquals("Biblioteca", descripcionLugar("Biblioteca", 12))
+    }
+
+    @Test
+    fun `hayConflicto detecta el mismo espacio sala fecha y modulo`() {
+        val reserva = Ticket(1, "ana@escuela.cl", "Ana", "Mobiliario", "Sala de clases N° 12", "Silla", "Media", "Pendiente",
+            space = "Sala de clases", room = 12, reservationDate = "2026-12-15", moduleNumber = 3)
+        assertTrue(hayConflicto(listOf(reserva), "Sala de clases", 12, "2026-12-15", 3))
+        assertFalse(hayConflicto(listOf(reserva), "Sala de clases", 13, "2026-12-15", 3))
+        assertFalse(hayConflicto(listOf(reserva), "Sala de clases", 12, "2026-12-15", 4))
+        assertFalse(hayConflicto(listOf(reserva), "Sala de clases", 12, "2026-12-16", 3))
+    }
+
+    @Test
+    fun `una reserva cerrada libera el espacio`() {
+        val cerrada = Ticket(1, "ana@escuela.cl", "Ana", "Mobiliario", "Sala", "Silla", "Media", "Cerrado",
+            space = "Sala de clases", room = 12, reservationDate = "2026-12-15", moduleNumber = 3)
+        assertFalse(hayConflicto(listOf(cerrada), "Sala de clases", 12, "2026-12-15", 3))
+    }
+
+    @Test
+    fun `formatearFecha escribe el dia en español`() {
+        assertEquals("Lunes 14 de diciembre de 2026", formatearFecha("2026-12-14"))
+        assertEquals("Sin fecha", formatearFecha(null))
+        assertEquals("Sin fecha", formatearFecha("basura"))
+    }
+
+    @Test
+    fun `los milisegundos del calendario se convierten a fecha y vuelven`() {
+        val fecha = LocalDate.of(2026, 12, 15)
+        assertEquals(fecha, millisUtcAFecha(fechaAMillisUtc(fecha)))
+    }
+
+    @Test
+    fun `el calendario solo deja elegir desde hoy y de lunes a viernes`() {
+        assertTrue(esFechaReservable(LocalDate.of(2026, 12, 14), hoy))
+        assertTrue(esFechaReservable(LocalDate.of(2026, 12, 18), hoy))
+        assertFalse(esFechaReservable(LocalDate.of(2026, 12, 13), hoy))
+        assertFalse(esFechaReservable(LocalDate.of(2026, 12, 19), hoy))
+    }
+
+    @Test
+    fun `un ticket creado sin conexion se muestra como nuevo y va primero en la lista`() {
+        val local = Ticket(-5, "ana@escuela.cl", "Ana", "Mobiliario", "Sala", "Silla nueva rota", "Media", "Pendiente", pending = true)
+        assertEquals("MP-nuevo", ticketNumber(local.id))
+        assertEquals(-5L, filterTickets(todos + local, "", "Todos").first().id)
+    }
+
+    @Test
+    fun `textoReserva junta fecha y modulo`() {
+        val t = t1.copy(reservationDate = "2026-12-15", moduleNumber = 3)
+        assertEquals("Martes 15 de diciembre de 2026 · Módulo 3 · 09:45–10:30", textoReserva(t))
+        assertEquals(null, textoReserva(t1))
     }
 }

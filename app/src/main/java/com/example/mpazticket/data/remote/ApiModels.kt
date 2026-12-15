@@ -19,7 +19,12 @@ data class NewTicketRequest(
     val priority: String,
     val attachmentName: String,
     val attachmentUri: String,
-    val attachmentType: String
+    val attachmentType: String,
+    // ---- datos de la reserva ----
+    val space: String = "",
+    val room: Int? = null,
+    val reservationDate: String = "", // AAAA-MM-DD
+    val moduleNumber: Int = 0
 )
 
 data class TicketUpdateRequest(val status: String, val comment: String)

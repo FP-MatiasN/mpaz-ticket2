@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -38,6 +39,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,7 +54,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import android.app.Application
+import com.example.mpazticket.data.Conectividad
 import com.example.mpazticket.ui.AppViewModel
+import com.example.mpazticket.ui.components.ConexionBanner
 import com.example.mpazticket.ui.AppViewModelFactory
 import com.example.mpazticket.ui.screens.DocumentosScreen
 import com.example.mpazticket.ui.screens.HomeScreen
@@ -108,6 +113,15 @@ fun AppNavigation() {
     // el ViewModel se crea una sola vez y sobrevive a los giros de pantalla
     val application = LocalContext.current.applicationContext as Application
     val vm: AppViewModel = viewModel(factory = AppViewModelFactory(application))
+
+    // MODO SIN CONEXION: la app escucha al telefono; cuando se pierde o vuelve internet (modo avion, wifi,
+    // datos) el ViewModel cambia de modo y, al volver la conexion, envia solo los cambios pendientes
+    val context = LocalContext.current
+    DisposableEffect(Unit) {
+        vm.onNetworkChange(Conectividad.hayInternet(context))
+        val dejarDeEscuchar = Conectividad.observar(context) { vm.onNetworkChange(it) }
+        onDispose { dejarDeEscuchar() }
+    }
     Crossfade(targetState = vm.currentUser != null, label = "sesion") { logged ->
         if (logged) MainNav(vm) else AuthNav(vm)
     }
@@ -176,6 +190,14 @@ fun MainNav(vm: AppViewModel) {
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()
             snackbar.showSnackbar(message)
+        }
+    }
+
+    // avisos del ViewModel (por ejemplo, un cambio hecho sin conexion que el servidor rechazo)
+    LaunchedEffect(vm.aviso) {
+        vm.aviso?.let {
+            show(it)
+            vm.avisoMostrado()
         }
     }
 
@@ -248,22 +270,26 @@ fun MainNav(vm: AppViewModel) {
                 }
             }
         ) { padding ->
-            NavHost(
-                navController = nav,
-                startDestination = Routes.HOME,
-                modifier = Modifier.padding(padding),
-                enterTransition = { fadeIn(tween(250)) },
-                exitTransition = { fadeOut(tween(150)) }
-            ) {
-                composable(Routes.HOME) { HomeScreen(vm, onNavigate = { go(it) }) }
-                composable(Routes.NUEVO) {
-                    NuevoTicketScreen(vm, show, onSent = { go(Routes.TICKETS) })
-                }
-                composable(Routes.TICKETS) { TicketsScreen(vm, show) }
-                composable(Routes.ARCHIVOS) { DocumentosScreen(vm, show) }
-                composable(Routes.PERFIL) { PerfilScreen(vm, show) }
-                composable(Routes.LOGOUT) {
-                    LogoutScreen(onCancel = { go(Routes.HOME) }, onConfirm = { vm.logout() })
+            Column(Modifier.padding(padding)) {
+                // aviso de "Sin conexion" / cambios pendientes (aparece y desaparece con animacion)
+                ConexionBanner(vm.sinConexion, vm.pendientes, onSincronizar = { vm.loadTickets() })
+                NavHost(
+                    navController = nav,
+                    startDestination = Routes.HOME,
+                    modifier = Modifier.weight(1f),
+                    enterTransition = { fadeIn(tween(250)) },
+                    exitTransition = { fadeOut(tween(150)) }
+                ) {
+                    composable(Routes.HOME) { HomeScreen(vm, onNavigate = { go(it) }) }
+                    composable(Routes.NUEVO) {
+                        NuevoTicketScreen(vm, show, onSent = { go(Routes.TICKETS) })
+                    }
+                    composable(Routes.TICKETS) { TicketsScreen(vm, show) }
+                    composable(Routes.ARCHIVOS) { DocumentosScreen(vm, show) }
+                    composable(Routes.PERFIL) { PerfilScreen(vm, show) }
+                    composable(Routes.LOGOUT) {
+                        LogoutScreen(onCancel = { go(Routes.HOME) }, onConfirm = { vm.logout() })
+                    }
                 }
             }
         }

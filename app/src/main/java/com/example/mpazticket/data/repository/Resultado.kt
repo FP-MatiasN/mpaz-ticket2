@@ -13,6 +13,12 @@ sealed class Resultado<out T> {
 
 const val MENSAJE_SIN_CONEXION = "No hay conexión con el servidor. Revisa tu internet e inténtalo de nuevo."
 
+// true cuando el fallo es de RED (sin internet, o servidor dormido/caido con error 5xx).
+// en ese caso la app sigue funcionando en modo local en vez de mostrar un error.
+// los errores 4xx (datos invalidos, clave incorrecta, conflicto) NO son de red: se muestran al usuario.
+fun Resultado.Error.esDeRed(): Boolean =
+    mensaje == MENSAJE_SIN_CONEXION || mensaje.startsWith("Error del servidor (código 5")
+
 // ejecuta una llamada Retrofit y la convierte en Resultado, manejando los errores en un solo lugar
 @Suppress("UNCHECKED_CAST")
 suspend fun <T> llamar(block: suspend () -> Response<T>): Resultado<T> {

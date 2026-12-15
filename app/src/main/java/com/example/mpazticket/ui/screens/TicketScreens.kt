@@ -38,19 +38,32 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.mpazticket.model.Ticket
 import com.example.mpazticket.model.User
 import com.example.mpazticket.model.canDelete
 import com.example.mpazticket.model.categories
+import com.example.mpazticket.model.SALA_MAX
+import com.example.mpazticket.model.SALA_MIN
+import com.example.mpazticket.model.descripcionLugar
+import com.example.mpazticket.model.espacios
 import com.example.mpazticket.model.filterTickets
 import com.example.mpazticket.model.isStaff
+import com.example.mpazticket.model.moduloPorNumero
+import com.example.mpazticket.model.modulos
+import com.example.mpazticket.model.textoReserva
+import com.example.mpazticket.model.usaSala
+import com.example.mpazticket.model.validarReserva
 import com.example.mpazticket.model.priorities
 import com.example.mpazticket.model.statuses
 import com.example.mpazticket.model.ticketNumber
 import com.example.mpazticket.ui.AppViewModel
 import com.example.mpazticket.ui.components.AppTextField
+import com.example.mpazticket.ui.components.DateField
+import com.example.mpazticket.ui.components.FieldError
+import com.example.mpazticket.ui.components.agregarAlCalendario
 import com.example.mpazticket.ui.components.DropdownField
 import com.example.mpazticket.ui.components.EmptyText
 import com.example.mpazticket.ui.components.FormColumn
@@ -62,15 +75,21 @@ import com.example.mpazticket.ui.components.openFile
 import com.example.mpazticket.ui.components.rememberFilePicker
 import com.example.mpazticket.ui.components.ticketFileTypes
 
-// formulario para reportar un problema (crea un ticket nuevo)
+// formulario para reportar un problema y RESERVAR un espacio (crea un ticket nuevo)
 @Composable
 fun NuevoTicketScreen(vm: AppViewModel, show: (String) -> Unit, onSent: () -> Unit) {
     var category by remember { mutableStateOf(categories.first()) }
     var priority by remember { mutableStateOf("Media") }
-    var location by remember { mutableStateOf("") }
+    var space by remember { mutableStateOf(espacios.first()) }
+    var room by remember { mutableStateOf<Int?>(null) }
+    var date by remember { mutableStateOf("") }
+    var module by remember { mutableStateOf<Int?>(null) }
+    var detail by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var attachment by remember { mutableStateOf<PickedFile?>(null) }
-    var locationError by remember { mutableStateOf<String?>(null) }
+    var roomError by remember { mutableStateOf<String?>(null) }
+    var dateError by remember { mutableStateOf<String?>(null) }
+    var moduleError by remember { mutableStateOf<String?>(null) }
     var descriptionError by remember { mutableStateOf<String?>(null) }
 
     // archivo opcional (foto, pdf o word) usando el selector nativo del telefono
@@ -79,7 +98,27 @@ fun NuevoTicketScreen(vm: AppViewModel, show: (String) -> Unit, onSent: () -> Un
     FormColumn {
         DropdownField("Categoría", categories, category) { category = it }
         DropdownField("Prioridad", priorities, priority) { priority = it }
-        AppTextField(location, { location = it; locationError = null }, "Ubicación (sala, pasillo, oficina)", locationError)
+
+        // ---- datos de la reserva ----
+        DropdownField("Espacio", espacios, space) { space = it; roomError = null }
+        // seleccion numerica de sala (1 a 50): solo en salas de clases y laboratorios
+        if (usaSala(space)) {
+            DropdownField(
+                "N° de sala",
+                (SALA_MIN..SALA_MAX).map { it.toString() },
+                room?.toString() ?: "elegir"
+            ) { room = it.toInt(); roomError = null }
+            FieldError(roomError)
+        }
+        // calendario de Material 3
+        DateField(date, dateError) { date = it; dateError = null }
+        DropdownField("Módulo horario", modulos.map { it.etiqueta }, moduloPorNumero(module)?.etiqueta ?: "elegir") { label ->
+            module = modulos.first { it.etiqueta == label }.numero
+            moduleError = null
+        }
+        FieldError(moduleError)
+        AppTextField(detail, { detail = it }, "Detalle del lugar (opcional: piso, pasillo...)")
+
         AppTextField(
             description,
             { description = it; descriptionError = null },
@@ -102,17 +141,28 @@ fun NuevoTicketScreen(vm: AppViewModel, show: (String) -> Unit, onSent: () -> Un
 
         Button(
             onClick = {
-                // validaciones del formulario
-                locationError = if (location.isBlank()) "Indica dónde está el problema" else null
+                // validaciones del formulario, con un mensaje por campo (validarReserva esta en Models.kt)
+                val errores = validarReserva(space, room, date, module)
+                dateError = errores.fecha
+                roomError = errores.sala
+                moduleError = errores.modulo
                 descriptionError = if (description.trim().length < 10) "Describe el problema (mínimo 10 caracteres)" else null
-                if (locationError == null && descriptionError == null) {
-                    // el ticket se envia al microservicio de tickets, que lo guarda y le asigna el numero
+                val selectedModule = module
+                if (!errores.hayErrores && descriptionError == null && selectedModule != null) {
+                    // el ticket se envia al microservicio de tickets; sin internet queda guardado en el telefono
                     vm.createTicket(
-                        category, location, description, priority,
+                        category, descripcionLugar(space, room, detail), description, priority,
+                        space, room, date, selectedModule,
                         file?.name ?: "", file?.uri ?: "", file?.type ?: ""
                     ) { ticket, error ->
                         if (ticket != null) {
-                            show("Ticket ${ticketNumber(ticket.id)} creado.")
+                            show(
+                                if (ticket.pending) {
+                                    "Reserva guardada en tu teléfono. Se enviará cuando vuelva internet."
+                                } else {
+                                    "Ticket ${ticketNumber(ticket.id)} creado."
+                                }
+                            )
                             onSent()
                         } else {
                             show(error ?: "No se pudo crear el ticket.")
@@ -221,6 +271,14 @@ private fun TicketCard(ticket: Ticket, user: User, vm: AppViewModel, show: (Stri
                 Text(ticket.priority, color = priorityColor(ticket.priority), style = MaterialTheme.typography.titleSmall)
             }
             Text("Ubicación: ${ticket.location}")
+            textoReserva(ticket)?.let { Text("Reserva: $it") }
+            if (ticket.pending) {
+                Text(
+                    "Guardado en el teléfono · se enviará cuando haya internet",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFB26A00)
+                )
+            }
 
             if (expanded) {
                 HorizontalDivider()
@@ -228,6 +286,16 @@ private fun TicketCard(ticket: Ticket, user: User, vm: AppViewModel, show: (Stri
                 Text("Reportado por: ${ticket.ownerName}", style = MaterialTheme.typography.bodySmall)
                 if (ticket.comment.isNotBlank()) {
                     Text("Comentario: ${ticket.comment}", color = MaterialTheme.colorScheme.secondary)
+                }
+                // RECURSO NATIVO: agrega la reserva a la app Calendario del telefono (sin pedir permisos)
+                if (ticket.reservationDate != null) {
+                    TextButton(onClick = {
+                        if (!agregarAlCalendario(context, ticket)) {
+                            show("No se pudo abrir el calendario del teléfono.")
+                        }
+                    }) {
+                        Text("Agregar al calendario del teléfono")
+                    }
                 }
                 if (ticket.attachmentUri.isNotBlank()) {
                     TextButton(onClick = {

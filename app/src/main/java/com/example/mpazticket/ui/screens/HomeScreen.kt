@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.mpazticket.model.isOpen
+import com.example.mpazticket.model.textoReserva
 import com.example.mpazticket.model.ticketNumber
 import com.example.mpazticket.ui.AppViewModel
 import com.example.mpazticket.ui.components.EmptyText
@@ -87,7 +88,10 @@ fun HomeScreen(vm: AppViewModel, onNavigate: (String) -> Unit) {
             item {
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Clima en Santiago", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            if (vm.climaGuardado) "Clima en Santiago (último dato guardado)" else "Clima en Santiago",
+                            style = MaterialTheme.typography.labelMedium
+                        )
                         Text(
                             "${clima.temperatura.toInt()} °C · ${clima.descripcion}",
                             style = MaterialTheme.typography.titleMedium
@@ -125,6 +129,7 @@ fun HomeScreen(vm: AppViewModel, onNavigate: (String) -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text(ticketNumber(ticket.id), style = MaterialTheme.typography.titleMedium)
                         Text("${ticket.category} · ${ticket.location}")
+                        textoReserva(ticket)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     }
                     StatusChip(ticket.status)
                 }

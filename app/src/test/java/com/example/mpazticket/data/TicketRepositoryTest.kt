@@ -19,7 +19,7 @@ import retrofit2.Response
 class TicketRepositoryTest {
 
     private val api = mockk<TicketsApi>()
-    private val repo = TicketRepository(api)
+    private val repo = TicketRepository(api, FakeTicketCache()) // con internet y copia local vacia
     private val ticket = Ticket(id = 1001, owner = "ana@escuela.cl", ownerName = "Ana", category = "Mobiliario",
         location = "Sala 3", description = "Silla rota en la sala")
 
@@ -44,7 +44,10 @@ class TicketRepositoryTest {
 
     @Test
     fun `create devuelve el ticket con su numero`() = runTest {
-        val request = NewTicketRequest("ana@escuela.cl", "Ana", "Mobiliario", "Sala 3", "Silla rota en la sala", "Media", "", "", "")
+        val request = NewTicketRequest(
+            "ana@escuela.cl", "Ana", "Mobiliario", "Sala 3", "Silla rota en la sala", "Media", "", "", "",
+            "Sala de clases", 3, "2026-12-15", 2
+        )
         coEvery { api.create(request) } returns Response.success(ticket)
 
         val r = repo.create(request)
